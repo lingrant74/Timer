@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createImage, deleteImage, getImages } from '../api';
+import { NavBar, GlassButton, EmptyState, Banner, Button, Spinner } from '../ui/primitives';
+import Icon from '../ui/Icon';
+import { toast } from '../ui/toast';
+import { haptic } from '../ui/haptics';
+import { confirmAction } from '../ui/glass';
 
 const MAX_SIDE = 1600;
 
@@ -29,10 +34,11 @@ export default function ImagesPage({ t }) {
   const [images, setImages] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const inputRef = useRef(null);
 
   useEffect(() => {
-    getImages().then(setImages).catch(() => setError(t.imagesLoadError));
+    getImages().then(setImages).catch(() => setError(t.imagesLoadError)).finally(() => setLoaded(true));
   }, [t.imagesLoadError]);
 
   async function upload(event) {
@@ -47,6 +53,8 @@ export default function ImagesPage({ t }) {
         const saved = await createImage({ name: file.name, ...prepared });
         setImages((current) => [saved, ...current]);
       }
+      haptic('success');
+      toast(t.imageAdded);
     } catch (err) {
       setError(err.message || t.imagesUploadError);
     } finally {
@@ -55,47 +63,45 @@ export default function ImagesPage({ t }) {
   }
 
   async function remove(image) {
-    if (!window.confirm(t.imageDeleteConfirm)) return;
+    if (!(await confirmAction({ message: t.imageDeleteConfirm, confirmLabel: t.deleteImage, cancelLabel: t.cancel, destructive: true }))) return;
     try {
       await deleteImage(image.id);
       setImages((current) => current.filter((item) => item.id !== image.id));
+      toast(t.imageDeleted, { icon: 'trash' });
     } catch {
       setError(t.imagesDeleteError);
     }
   }
 
+  const pick = () => inputRef.current?.click();
+
   return (
     <section className="page images-page">
-      <div className="images-header">
-        <div>
-          <h1>{t.imagesTitle}</h1>
-          <p>{t.imagesDescription}</p>
-        </div>
-        <button className="btn btn-primary images-add" onClick={() => inputRef.current?.click()} disabled={uploading}>
-          {uploading ? t.imagesUploading : t.imagesAdd}
-        </button>
-        <input ref={inputRef} className="visually-hidden" type="file" accept="image/*" multiple onChange={upload} />
-      </div>
+      <NavBar
+        title={t.imagesTitle}
+        subtitle={images.length ? t.imagesCount(images.length) : t.imagesDescription}
+        actions={uploading
+          ? <span className="glass-btn glass" role="status" aria-label={t.imagesUploading}><Spinner size={18} /></span>
+          : <GlassButton icon="plus" tint label={t.imagesAdd.replace(/^\+\s*/, '')} onClick={pick} />}
+      />
+      <input ref={inputRef} className="visually-hidden" type="file" accept="image/*" multiple onChange={upload} tabIndex={-1} aria-hidden="true" />
 
-      {error && <div className="images-error">{error}</div>}
-      {!images.length && !error ? (
-        <button className="images-empty" onClick={() => inputRef.current?.click()}>
-          <span className="images-empty-icon">＋</span>
-          <strong>{t.imagesEmpty}</strong>
-          <small>{t.imagesEmptySub}</small>
-        </button>
+      {error && <Banner>{error}</Banner>}
+      {!loaded ? (
+        <div className="page-loading"><Spinner label={t.loading} size={28} /></div>
+      ) : !images.length ? (
+        !error && <EmptyState icon="photo" title={t.imagesEmpty} message={t.imagesEmptySub} action={<Button onClick={pick}>{t.imagesAdd.replace(/^\+\s*/, '')}</Button>} />
       ) : (
         <div className="image-grid">
           {images.map((image) => (
-            <article className="image-card" key={image.id}>
-              <a href={`data:${image.mimeType};base64,${image.data}`} target="_blank" rel="noreferrer">
-                <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name || t.imageAlt} />
+            <figure className="image-tile" key={image.id}>
+              <a href={`data:${image.mimeType};base64,${image.data}`} target="_blank" rel="noreferrer" aria-label={image.name || t.imageAlt}>
+                <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name || t.imageAlt} loading="lazy" decoding="async" />
               </a>
-              <div className="image-card-footer">
-                <span title={image.name}>{image.name || t.imageAlt}</span>
-                <button className="image-delete" onClick={() => remove(image)} aria-label={t.deleteBtn}>×</button>
-              </div>
-            </article>
+              <button type="button" className="image-delete glass" onClick={() => remove(image)} aria-label={`${t.deleteBtn} ${image.name || t.imageAlt}`}>
+                <Icon name="xmark" size={14} weight={2.8} />
+              </button>
+            </figure>
           ))}
         </div>
       )}

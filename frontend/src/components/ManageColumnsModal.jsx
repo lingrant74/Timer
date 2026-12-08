@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { Sheet, Button } from '../ui/primitives';
+import Icon from '../ui/Icon';
+import { confirmAction } from '../ui/glass';
 
 const COLUMN_TYPES = ['text', 'url', 'image', 'video', 'file', 'textarea', 'tel', 'number', 'date', 'dropdown', 'checkbox', 'reminder'];
 
@@ -54,8 +57,8 @@ export default function ManageColumnsModal({ columns, setColumns, lang, t, onClo
     setNewType('text');
   }
 
-  function handleDelete(id) {
-    if (window.confirm(t.deleteColumnConfirm)) {
+  async function handleDelete(id) {
+    if (await confirmAction({ message: t.deleteColumnConfirm, confirmLabel: t.deleteColumn, cancelLabel: t.cancel, destructive: true })) {
       applyColumns(orderedColumnsRef.current.filter((col) => col.id !== id));
     }
   }
@@ -108,7 +111,7 @@ export default function ManageColumnsModal({ columns, setColumns, lang, t, onClo
     if (autoScrollFrameRef.current) cancelAnimationFrame(autoScrollFrameRef.current);
 
     const scrollStep = () => {
-      const body = modalBodyRef.current;
+      const body = modalBodyRef.current?.closest('.sheet-body');
       if (!body || !draggingIdRef.current) {
         autoScrollFrameRef.current = null;
         return;
@@ -147,20 +150,20 @@ export default function ManageColumnsModal({ columns, setColumns, lang, t, onClo
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>{t.manageColumns}</h2>
-          <button className="btn-icon" onClick={onClose}>×</button>
-        </div>
-
-        <div className="modal-body" ref={modalBodyRef}>
-          <div className="columns-list">
+    <Sheet
+      open
+      onClose={onClose}
+      title={t.manageColumns}
+      trailing={<Button variant="plain" className="is-bold" onClick={onClose}>{t.done}</Button>}
+    >
+      <div className="columns-editor" ref={modalBodyRef}>
+        <div className="list-group">
+          <div className="list-body columns-list">
             {orderedColumns.map((col) => (
               <div
                 key={col.id}
                 data-column-id={col.id}
-                className={`column-item ${draggingId === col.id ? 'is-dragging' : ''}`}
+                className={`row column-item ${draggingId === col.id ? 'is-dragging' : ''}`}
               >
                 <button
                   type="button"
@@ -171,7 +174,7 @@ export default function ManageColumnsModal({ columns, setColumns, lang, t, onClo
                   onPointerMove={handleDragMove}
                   onPointerUp={handleDragEnd}
                   onPointerCancel={handleDragEnd}
-                >⠿</button>
+                ><Icon name="drag" size={18} weight={2.2} /></button>
                 <div className="column-names">
                   <input
                     type="text"
@@ -179,60 +182,58 @@ export default function ManageColumnsModal({ columns, setColumns, lang, t, onClo
                     value={col.name.en}
                     onChange={(e) => handleRename(col.id, 'en', e.target.value)}
                     placeholder="English name"
+                    aria-label="English name"
                   />
                   <input
                     type="text"
-                    className="col-name-input"
+                    className="col-name-input is-secondary"
                     value={col.name.zh}
                     onChange={(e) => handleRename(col.id, 'zh', e.target.value)}
                     placeholder="中文名称"
+                    aria-label="中文名称"
                   />
                 </div>
                 <select
                   className="col-type-select"
                   value={col.type}
                   onChange={(e) => handleTypeChange(col.id, e.target.value)}
+                  aria-label={lang === 'zh' ? '类型' : 'Type'}
                 >
                   {COLUMN_TYPES.map((ctype) => (
                     <option key={ctype} value={ctype}>{typeLabel(ctype, lang)}</option>
                   ))}
                 </select>
-                <button className="btn-icon btn-danger-icon" onClick={() => handleDelete(col.id)}>×</button>
+                <button type="button" className="icon-btn-small" onClick={() => handleDelete(col.id)} aria-label={t.deleteBtn}>
+                  <Icon name="minus" size={16} weight={2.6} />
+                </button>
               </div>
             ))}
           </div>
+        </div>
 
-          <div className="add-column-form">
-            <h3>{t.addColumn}</h3>
-            <div className="add-column-fields">
-              <input
-                type="text"
-                className="col-name-input"
-                value={newNameEn}
-                onChange={(e) => setNewNameEn(e.target.value)}
-                placeholder="English name"
-              />
-              <input
-                type="text"
-                className="col-name-input"
-                value={newNameZh}
-                onChange={(e) => setNewNameZh(e.target.value)}
-                placeholder="中文名称"
-              />
-              <select
-                className="col-type-select"
-                value={newType}
-                onChange={(e) => setNewType(e.target.value)}
-              >
+        <div className="list-group">
+          <h3 className="list-header">{t.addColumn}</h3>
+          <div className="list-body">
+            <label className="row field-row is-stacked">
+              <span className="field-label">English</span>
+              <input type="text" className="cell-input" value={newNameEn} onChange={(e) => setNewNameEn(e.target.value)} placeholder="English name" />
+            </label>
+            <label className="row field-row is-stacked">
+              <span className="field-label">中文</span>
+              <input type="text" className="cell-input" value={newNameZh} onChange={(e) => setNewNameZh(e.target.value)} placeholder="中文名称" />
+            </label>
+            <label className="row field-row is-inline">
+              <span className="row-text"><span className="row-title">{lang === 'zh' ? '类型' : 'Type'}</span></span>
+              <select className="row-select" value={newType} onChange={(e) => setNewType(e.target.value)}>
                 {COLUMN_TYPES.map((ctype) => (
                   <option key={ctype} value={ctype}>{typeLabel(ctype, lang)}</option>
                 ))}
               </select>
-              <button className="btn btn-primary" onClick={handleAdd}>{t.addColumn}</button>
-            </div>
+            </label>
           </div>
+          <Button className="add-column-btn" onClick={handleAdd} disabled={!newNameEn && !newNameZh}>{t.addColumn}</Button>
         </div>
       </div>
-    </div>
+    </Sheet>
   );
 }

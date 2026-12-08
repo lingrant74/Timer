@@ -165,3 +165,28 @@ Browser                        Backend
 User sees notification (even with tab closed)
 ```
 # Timer
+
+
+## Mobile UI (ui-redesign branch)
+
+The frontend uses an iOS-style design system with no new dependencies:
+
+- `src/index.css` holds the tokens (type scale, light/dark colors, spacing, radii, glass, motion) and all component styles. It respects Dynamic Type (`-apple-system-body`), `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-reduced-transparency` and `prefers-contrast`.
+- `src/ui/` holds the reusable pieces: `primitives.jsx` (Button, GlassButton, NavBar, ListGroup/Row, Sheet, Menu, SwipeRow, Segmented, EmptyState, Banner, Spinner), `Icon.jsx` (SF Symbol–style SVG icons), `toast.jsx` and `haptics.js`.
+- Records open in a bottom sheet (`RecordDetailSheet`), rows swipe left to delete, and the leading circle toggles Paid. Edits still only reach the server when you tap Save.
+- Screens wider than 900px keep the spreadsheet table.
+
+## UI redesign: Liquid Glass (branch `ui-redesign`)
+
+The frontend uses an iOS 26–style Liquid Glass design system in `frontend/src/ui/glass/`. Glass is used only on controls and navigation (tab bar, toolbars, buttons, segmented controls, sheets, menus). Content is never wrapped in glass cards.
+
+**Libraries chosen**
+- simple-liquid-glass 6.0.0 (MIT) provides the optics: refraction, rounded refractive edges, specular rim, and material presets. Every surface is set to `renderer="webgl"` and sits inside one `<LiquidGlassScene>` (`App.jsx`). The scene takes an HTML snapshot of the page, and each lens refracts that snapshot. On iOS Safari, Safari, and Firefox this is the library's native path. If WebGL is unavailable, the library falls back to a frosted CSS backdrop-filter material, and our CSS adds a tint so text stays legible. Panels draw on demand only, with no continuous render loop, and off-screen panels pause.
+- [motion](https://motion.dev) 15.0.1 (MIT) handles springs, the tab-bar droplet and search morph (`layoutId`), sheet drag-to-dismiss, menus, rolling timer digits, and `MotionConfig reducedMotion="user"`.
+
+**Studied, not installed**
+- Fluid Kit (@fluidkit/react 2.0.0, MIT): we adopted its spring values and context-menu "lift" pattern in `tokens.js`. Installing it would duplicate Motion.
+- liquid-glass-react 1.1.1 (MIT): requires React 19, and its refraction is Chromium-only.
+- vaul 1.1.2 (MIT): its repo says it is unmaintained, and Motion drag already covers our sheets.
+
+**Accessibility:** the app follows the system Reduce Motion and Reduce Transparency settings. It also has an in-app Settings → Appearance → Reduce Transparency switch that replaces glass with solid materials.

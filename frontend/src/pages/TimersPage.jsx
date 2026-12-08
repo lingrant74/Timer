@@ -1,15 +1,21 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getTimers, createTimer, deleteTimer, modifyTimer } from '../api';
-import { usePushNotifications } from '../usePushNotifications';
-import TimerCard from '../components/TimerCard';
+import TimerCard, { TimerHero } from '../components/TimerCard';
+import { AnimatePresence } from 'motion/react';
 import AddTimerForm from '../components/AddTimerForm';
-import InstallInstructions from '../components/InstallInstructions';
+import InstallInstructions, { needsInstall } from '../components/InstallInstructions';
+import { NavBar, GlassButton, ListGroup, Row, Button, EmptyState, Banner, Sheet, Spinner } from '../ui/primitives';
+import { toast } from '../ui/toast';
+import { haptic } from '../ui/haptics';
 
-export default function TimersPage({ t }) {
+export default function TimersPage({ t, lang, push }) {
   const [timers, setTimers] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [fetchError, setFetchError] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
 
-  const { subscriptionId, enabled, enable, error: pushError } = usePushNotifications();
+  const { subscriptionId, enabled, enable, error: pushError } = push;
 
   const loadTimers = useCallback(async () => {
     try {
@@ -18,6 +24,8 @@ export default function TimersPage({ t }) {
       setFetchError(null);
     } catch {
       setFetchError(t.errorBackend);
+    } finally {
+      setLoaded(true);
     }
   }, [t.errorBackend]);
 
@@ -31,8 +39,12 @@ export default function TimersPage({ t }) {
     try {
       const timer = await createTimer({ name, durationSeconds, subscriptionId, color });
       setTimers((prev) => [timer, ...prev]);
+      haptic('success');
+      toast(t.timerStarted(name));
+      return true;
     } catch {
       setFetchError(t.errorCreate);
+      return false;
     }
   }
 
@@ -46,56 +58,96 @@ export default function TimersPage({ t }) {
   }
 
   async function handleDelete(id) {
-    await deleteTimer(id);
+    const previous = timers;
     setTimers((prev) => prev.filter((tm) => tm.id !== id));
+    try {
+      await deleteTimer(id);
+      toast(t.timerDeleted, { icon: 'trash' });
+    } catch {
+      setTimers(previous);
+      setFetchError(t.errorBackend);
+    }
   }
 
-  const active = timers.filter((tm) => !tm.completed);
-  const completed = timers.filter((tm) => tm.completed);
+  function turnOnNotifications() {
+    if (needsInstall()) setInstallOpen(true);
+    else enable();
+  }
+
+  // A timer whose end time has passed is finished even before the server marks it completed.
+  const now = Math.floor(Date.now() / 1000);
+  const isFinished = (tm) => tm.completed || tm.endTime <= now;
+  const active = timers.filter((tm) => !isFinished(tm)).sort((a, b) => a.endTime - b.endTime);
+  const completed = timers.filter(isFinished).sort((a, b) => b.endTime - a.endTime);
 
   return (
     <div className="page timers-page">
-      <header className="page-header">
-        <h1>{t.appTitle}</h1>
-        <button
-          className={`btn btn-notify ${enabled ? 'is-on' : ''}`}
-          onClick={enable}
-          disabled={enabled}
-        >
-          {enabled ? t.notificationsOn : t.enableNotifications}
-        </button>
-      </header>
+      <NavBar
+        title={t.appTitle}
+        subtitle={active.length ? t.timersSubActive(active.length) : null}
+        actions={<GlassButton icon="plus" tint label={t.newTimer} onClick={() => setAdding(true)} />}
+      />
 
-      {pushError && <div className="banner error">{pushError}</div>}
-      {fetchError && <div className="banner error">{fetchError}</div>}
-      {!enabled && <div className="banner warn">{t.warnNotifications}</div>}
+      {pushError && <Banner>{pushError}</Banner>}
+      {fetchError && <Banner action={<Button variant="plain" size="small" onClick={loadTimers}>{t.retry}</Button>}>{fetchError}</Banner>}
 
-      <InstallInstructions t={t} />
-      <AddTimerForm onAdd={handleAdd} t={t} />
-
-      <section className="section">
-        <h2>{t.active}{active.length > 0 ? ` · ${active.length}` : ''}</h2>
-        {active.length === 0 ? (
-          <p className="empty-text">{t.noActive}</p>
-        ) : (
-          <div className="timer-list">
-            {active.map((timer) => (
-              <TimerCard key={timer.id} timer={timer} onDelete={handleDelete} onModify={handleModify} t={t} />
-            ))}
-          </div>
-        )}
-      </section>
+      {!loaded ? (
+        <div className="page-loading"><Spinner label={t.loading} size={28} /></div>
+      ) : active.length === 0 ? (
+        <EmptyState
+          icon="timer"
+          title={t.noTimersTitle}
+          message={t.noTimersSub}
+          action={<Button onClick={() => setAdding(true)}>{t.newTimer}</Button>}
+        />
+      ) : (
+        <>
+          <AnimatePresence initial={false}>
+            <TimerHero key={active[0].id} timer={active[0]} lang={lang} onDelete={handleDelete} onModify={handleModify} t={t} />
+          </AnimatePresence>
+          {active.length > 1 && (
+            <ListGroup header={`${t.running} · ${active.length - 1}`} className="timer-list">
+              <AnimatePresence initial={false}>
+                {active.slice(1).map((timer) => (
+                  <TimerCard key={timer.id} timer={timer} lang={lang} onDelete={handleDelete} onModify={handleModify} t={t} />
+                ))}
+              </AnimatePresence>
+            </ListGroup>
+          )}
+        </>
+      )}
 
       {completed.length > 0 && (
-        <section className="section">
-          <h2>{t.completed} · {completed.length}</h2>
-          <div className="timer-list">
+        <ListGroup header={`${t.completed} · ${completed.length}`} className="timer-list">
+          <AnimatePresence initial={false}>
             {completed.map((timer) => (
-              <TimerCard key={timer.id} timer={timer} onDelete={handleDelete} onModify={handleModify} t={t} />
+              <TimerCard key={timer.id} timer={timer} lang={lang} onDelete={handleDelete} onModify={handleModify} t={t} />
             ))}
-          </div>
-        </section>
+          </AnimatePresence>
+        </ListGroup>
       )}
+
+      {!enabled && (
+        <ListGroup className="notify-callout">
+          <Row
+            icon="bellFill"
+            iconColor="var(--orange)"
+            title={t.notifications}
+            subtitle={t.notificationsSub}
+            accessory={<Button size="small" variant="tinted" onClick={turnOnNotifications}>{t.turnOn}</Button>}
+          />
+        </ListGroup>
+      )}
+
+      <Sheet open={adding} onClose={() => setAdding(false)} title={t.newTimer} detent="auto"
+        leading={<Button variant="plain" onClick={() => setAdding(false)}>{t.cancel}</Button>}>
+        <AddTimerForm t={t} onAdd={async (timer) => { const ok = await handleAdd(timer); if (ok) setAdding(false); return ok; }} />
+      </Sheet>
+
+      <Sheet open={installOpen} onClose={() => setInstallOpen(false)} title={t.installRow} detent="auto"
+        trailing={<Button variant="plain" className="is-bold" onClick={() => setInstallOpen(false)}>{t.done}</Button>}>
+        <InstallInstructions t={t} />
+      </Sheet>
     </div>
   );
 }
