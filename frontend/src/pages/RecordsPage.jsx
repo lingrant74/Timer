@@ -3,6 +3,13 @@ import { getRecords, createRecord, updateRecord, deleteRecord, getRecordColumns,
 import { compareRecordPriority, compareDueTime } from '../recordPriority';
 import DataTable from '../components/DataTable';
 import ManageColumnsModal from '../components/ManageColumnsModal';
+import RecordDetailSheet from '../components/RecordDetailSheet';
+import { NavBar, GlassButton, Menu, Banner, Button, EmptyState, Sheet, ListGroup, Row, Segmented, Spinner } from '../ui/primitives';
+import Icon from '../ui/Icon';
+import { toast } from '../ui/toast';
+import { haptic } from '../ui/haptics';
+import { confirmAction } from '../ui/glass';
+import { needsInstall } from '../components/InstallInstructions';
 
 const POLL_INTERVAL = 300000; // 5 minutes
 
@@ -35,10 +42,12 @@ const DEFAULT_COLUMNS = [
   URL_COLUMN,
 ];
 
-export default function RecordsPage({ t, lang, subscriptionId, notificationsEnabled, enableNotifications, pushError, dueWarningSettings }) {
+export default function RecordsPage({ t, lang, subscriptionId, notificationsEnabled, enableNotifications, pushError, dueWarningSettings, active = true, search = '' }) {
+  const [openRowId, setOpenRowId] = useState(null);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [columns, setColumns] = useState(DEFAULT_COLUMNS);
   const [rows, setRows] = useState([]);
-  const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState(() => {
     const saved = localStorage.getItem('recordsSortV2') || 'priority-time';
     const previousOptions = {
@@ -97,6 +106,8 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
       setError(null);
     } catch {
       setError(t.errorBackend);
+    } finally {
+      setLoaded(true);
     }
   }, [t.errorBackend]);
 
@@ -149,6 +160,7 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
     columns.forEach((col) => { data[col.id] = ''; });
     markDirty(id);
     setRows((prev) => [{ ...data, id, customFields: [], reminder: '', dueDate: '', _createdAt: Date.now(), _isNew: true }, ...prev]);
+    setOpenRowId(id);
   };
 
   const handleCellChange = useCallback((rowId, key, value) => {
@@ -202,20 +214,25 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
     });
   }, []);
 
-  const handleDelete = (id) => {
-    if (!window.confirm(t.deleteConfirm)) return;
+  const handleDelete = async (id) => {
+    const ok = await confirmAction({ message: t.deleteConfirm, confirmLabel: t.deleteRecord || t.deleteBtn, cancelLabel: t.cancel, destructive: true });
+    if (!ok) return;
     if (!rows.find((row) => row.id === id)?._isNew) deletedIds.current.add(id);
     dirtyIds.current.delete(id);
     markDirty();
     setRows((prev) => prev.filter((row) => row.id !== id));
+    setOpenRowId((current) => (current === id ? null : current));
+    toast(t.deletedPending, { icon: 'trash' });
   };
 
-  const handleClearAll = () => {
-    if (!window.confirm(t.clearConfirm)) return;
+  const handleClearAll = async () => {
+    const ok = await confirmAction({ message: t.clearConfirm, confirmLabel: t.clearAll, cancelLabel: t.cancel, destructive: true });
+    if (!ok) return;
     rows.forEach((row) => { if (!row._isNew) deletedIds.current.add(row.id); });
     dirtyIds.current.clear();
     markDirty();
     setRows([]);
+    toast(t.allCleared, { icon: 'trash' });
   };
 
   const handleColumnsChange = (newColumns) => {
@@ -257,9 +274,12 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
       pending.current = false;
       setError(null);
       setSaveState('saved');
+      haptic('success');
+      toast(t.savedToast);
     } catch {
       setSaveState('dirty');
       setError(t.errorSave || t.errorCreate);
+      haptic('warning');
     } finally {
       saving.current = false;
     }
@@ -341,112 +361,146 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
     ? totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : null;
 
+  function applySort(next) {
+    haptic();
+    setSortBy(next);
+    localStorage.setItem('recordsSortV2', next);
+  }
+
+  function turnOnNotifications() {
+    if (needsInstall()) toast(t.installRowSub, { icon: 'homeAdd' });
+    else enableNotifications();
+  }
+
+  const currency = lang === 'zh' ? '¥' : '$';
+  const openRow = openRowId ? rows.find((row) => row.id === openRowId) : null;
+  const sortColumnId = sortBy.startsWith('column:') ? sortBy.split(':')[1] : '';
+  const sortDirection = sortBy.endsWith(':desc') ? 'desc' : 'asc';
+  const columnLabel = (column) => column.name[lang] || column.name.en || column.name.zh;
+  const subtitle = [t.recordsCount(rows.length), formattedTotal !== null ? `${currency}${formattedTotal}` : null].filter(Boolean).join(' · ');
+  const isSaving = saveState === 'saving';
+
   return (
     <div className="page records-page">
-      <fieldset className="records-editor" disabled={saveState === 'saving'}>
-      <header className="page-header">
-        <h1>{t.recordsTitle}</h1>
-        <div className="summary">
-          <span className="summary-card">
-            {lang === 'zh' ? '行' : 'Rows'} <span className="value">{rows.length}</span>
-          </span>
-          {formattedTotal !== null && (
-            <span className="summary-card">
-              {t.amountTotal} <span className="value">{lang === 'zh' ? '¥' : '$'}{formattedTotal}</span>
-            </span>
-          )}
-        </div>
-      </header>
+      <NavBar
+        title={t.recordsTitle}
+        subtitle={loaded ? subtitle : null}
+        actions={(
+          <>
+            <Menu
+              label={t.more}
+              trigger={(props) => <GlassButton icon="ellipsis" label={t.more} onClick={props.toggle} aria-haspopup="menu" aria-expanded={props.open} />}
+              items={[
+                { label: t.sort, icon: 'sort', onSelect: () => setSortOpen(true) },
+                { label: t.manageColumns, icon: 'columns', onSelect: () => setShowManage(true) },
+                !notificationsEnabled && { label: t.enableNotifications, icon: 'bell', onSelect: turnOnNotifications },
+                rows.length > 0 && '-',
+                rows.length > 0 && { label: t.clearAll, icon: 'trash', destructive: true, onSelect: handleClearAll },
+              ]}
+            />
+            <GlassButton icon="plus" tint label={t.newRecord} onClick={handleAddRow} disabled={isSaving} />
+          </>
+        )}
+      />
 
-      {saveState === 'dirty' && <div className="banner" role="status">{lang === 'zh' ? '有未保存的更改。点击保存以保留。' : 'Unsaved changes. Click Save to keep them.'}</div>}
-      {error && <div className="banner error">{error}</div>}
-      {pushError && <div className="banner error">{pushError}</div>}
+      {error && <Banner action={<Button variant="plain" size="small" onClick={() => { setError(null); loadData(); }}>{t.retry}</Button>}>{error}</Banner>}
+      {pushError && <Banner>{pushError}</Banner>}
 
-      <div className="records-notification-row">
-        <span>{t.phoneReminders}</span>
-        <button
-          type="button"
-          className={`btn btn-notify ${notificationsEnabled ? 'is-on' : ''}`}
-          onClick={enableNotifications}
-          disabled={notificationsEnabled}
-        >
-          {notificationsEnabled ? t.notificationsOn : t.enableNotifications}
-        </button>
-      </div>
-
-      <div className="toolbar">
-        <div className="search-wrapper">
-          <svg className="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-          </svg>
-          <input
-            type="text"
-            className="search-input"
-            placeholder={t.searchPlaceholder}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <label className="sort-wrapper">
-          <span>{t.sortBy}</span>
-          <select className="sort-select" value={sortBy} onChange={handleSortChange}>
-            <option value="priority-time">{lang === 'zh' ? '红色优先 · 到期时间从早到晚' : 'Red first · Earliest due time'}</option>
-            <option value="newest">{t.sortNewest}</option>
-            <option value="oldest">{t.sortOldest}</option>
-            {columns.map((column) => {
-              const name = column.name[lang] || column.name.en || column.name.zh;
-              return [
-                <option key={`${column.id}-asc`} value={`column:${column.id}:asc`}>
-                  {t.sortColumnAsc(name, column.type)}
-                </option>,
-                <option key={`${column.id}-desc`} value={`column:${column.id}:desc`}>
-                  {t.sortColumnDesc(name, column.type)}
-                </option>,
-              ];
-            })}
-          </select>
-        </label>
-        <div className="toolbar-buttons">
-          <button className="btn btn-primary" onClick={handleAddRow}>{t.addRow}</button>
-          <button
-            className={`btn btn-save ${saveState === 'saved' ? 'is-saved' : ''}`}
-            onClick={handleSaveAll}
-            disabled={saveState !== 'dirty'}
-          >
-            {saveState === 'saving' ? t.saving : saveState === 'saved' ? t.saved : t.save}
-          </button>
-          <button className="btn btn-secondary" onClick={() => setShowManage(true)}>{t.manageColumns}</button>
-          {rows.length > 0 && (
-            <button className="btn btn-danger" onClick={handleClearAll}>{t.clearAll}</button>
-          )}
-        </div>
-      </div>
-
-      {rows.length === 0 && !error ? (
-        <div className="empty-state">
-          <p>{t.emptyState}</p>
-          <p>{t.emptyStateSub}</p>
-        </div>
-      ) : filteredRows.length === 0 && rows.length > 0 ? (
-        <div className="empty-state">
-          <p>{t.noMatch}</p>
-        </div>
-      ) : (
-        <DataTable
-          columns={columns}
-          rows={sortedRows}
-          lang={lang}
-          t={t}
-          onCellChange={handleCellChange}
-          onDelete={handleDelete}
-          onAddCustomField={handleAddCustomField}
-          onCustomFieldChange={handleCustomFieldChange}
-          onDeleteCustomField={handleDeleteCustomField}
-          dueWarningSettings={dueWarningSettings}
-          sortBy={sortBy}
-          onSortColumn={handleColumnSort}
+      {!loaded ? (
+        <div className="page-loading"><Spinner label={t.loading} size={28} /></div>
+      ) : rows.length === 0 && !error ? (
+        <EmptyState
+          icon="doc"
+          title={t.noRecordsTitle}
+          message={t.emptyRecordsSub}
+          action={<Button onClick={handleAddRow}>{t.newRecord}</Button>}
         />
+      ) : filteredRows.length === 0 && rows.length > 0 ? (
+        <EmptyState icon="search" title={t.noMatchTitle} message={t.noMatch} />
+      ) : (
+        <fieldset className="records-editor" disabled={isSaving}>
+          <DataTable
+            columns={columns}
+            rows={sortedRows}
+            lang={lang}
+            t={t}
+            onCellChange={handleCellChange}
+            onDelete={handleDelete}
+            onOpen={setOpenRowId}
+            onAddCustomField={handleAddCustomField}
+            onCustomFieldChange={handleCustomFieldChange}
+            onDeleteCustomField={handleDeleteCustomField}
+            dueWarningSettings={dueWarningSettings}
+            sortBy={sortBy}
+            onSortColumn={handleColumnSort}
+          />
+        </fieldset>
       )}
+
+      {active && (saveState === 'dirty' || isSaving) && (
+        <div className="save-bar glass" role="status">
+          <span className="save-bar-text">{t.unsavedChanges}</span>
+          <Button size="small" onClick={handleSaveAll} disabled={isSaving}>
+            {isSaving ? <><Spinner size={15} /> {t.saving}</> : t.save}
+          </Button>
+        </div>
+      )}
+
+      <RecordDetailSheet
+        row={openRow}
+        open={Boolean(openRow)}
+        onClose={() => setOpenRowId(null)}
+        columns={columns}
+        lang={lang}
+        t={t}
+        disabled={isSaving}
+        onCellChange={handleCellChange}
+        onDelete={handleDelete}
+        onAddCustomField={handleAddCustomField}
+        onCustomFieldChange={handleCustomFieldChange}
+        onDeleteCustomField={handleDeleteCustomField}
+        dueWarningSettings={dueWarningSettings}
+        notificationsEnabled={notificationsEnabled}
+        onEnableNotifications={turnOnNotifications}
+      />
+
+      <Sheet open={sortOpen} onClose={() => setSortOpen(false)} title={t.sort} detent="auto"
+        trailing={<Button variant="plain" className="is-bold" onClick={() => setSortOpen(false)}>{t.done}</Button>}>
+        <ListGroup>
+          {[
+            { value: 'priority-time', label: t.sortPriority },
+            { value: 'newest', label: t.sortNewest },
+            { value: 'oldest', label: t.sortOldest },
+          ].map((option) => (
+            <Row key={option.value} title={option.label} onClick={() => applySort(option.value)}
+              role="menuitemradio" aria-checked={sortBy === option.value}
+              accessory={sortBy === option.value ? <Icon name="check" size={18} weight={2.6} className="row-check" /> : null} />
+          ))}
+        </ListGroup>
+        <ListGroup header={t.sortByField} footer={sortColumnId ? t[sortDirection === 'asc' ? 'sortColumnAsc' : 'sortColumnDesc'](columnLabel(columns.find((c) => c.id === sortColumnId) || { name: { en: '' } }), columns.find((c) => c.id === sortColumnId)?.type) : null}>
+          <label className="row">
+            <span className="row-text"><span className="row-title">{t.chooseField}</span></span>
+            <select
+              className="row-select"
+              value={sortColumnId}
+              onChange={(event) => event.target.value ? applySort(`column:${event.target.value}:${sortDirection}`) : applySort('priority-time')}
+            >
+              <option value="">—</option>
+              {columns.map((column) => <option key={column.id} value={column.id}>{columnLabel(column)}</option>)}
+            </select>
+          </label>
+          {sortColumnId && (
+            <div className="row">
+              <Segmented
+                label={t.sort}
+                value={sortDirection}
+                onChange={(direction) => applySort(`column:${sortColumnId}:${direction}`)}
+                options={[{ value: 'asc', label: t.ascending }, { value: 'desc', label: t.descending }]}
+              />
+            </div>
+          )}
+        </ListGroup>
+      </Sheet>
 
       {showManage && (
         <ManageColumnsModal
@@ -457,7 +511,6 @@ export default function RecordsPage({ t, lang, subscriptionId, notificationsEnab
           onClose={() => setShowManage(false)}
         />
       )}
-      </fieldset>
     </div>
   );
 }

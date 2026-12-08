@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import TableRow from './TableRow';
+import RecordListRow from './RecordListRow';
 
 const DEFAULT_COLUMN_WIDTH = 160;
 const MIN_COLUMN_WIDTH = 90;
@@ -27,7 +28,7 @@ function loadColumnWidths() {
 
 export default function DataTable({
   columns, rows, lang, t,
-  onCellChange, onDelete,
+  onCellChange, onDelete, onOpen,
   onAddCustomField, onCustomFieldChange, onDeleteCustomField, dueWarningSettings,
   sortBy, onSortColumn,
 }) {
@@ -136,24 +137,22 @@ export default function DataTable({
         </div>
       </div>
 
-      {/* Mobile cards */}
-      <div className="cards-wrapper mobile-only">
-        {rows.map((row) => (
-          <TableRow
-            key={row.id}
-            row={row}
-            columns={columns}
-            lang={lang}
-            t={t}
-            onCellChange={onCellChange}
-            onDelete={onDelete}
-            onAddCustomField={onAddCustomField}
-            onCustomFieldChange={onCustomFieldChange}
-            onDeleteCustomField={onDeleteCustomField}
-            mode="card"
-            dueWarningSettings={dueWarningSettings}
-          />
-        ))}
+      {/* Mobile: inset grouped list; tap opens the record sheet, swipe left to delete. */}
+      <div className="list-group record-list mobile-only">
+        <div className="list-body">
+          {rows.map((row) => (
+            <RecordListRow
+              key={row.id}
+              row={row}
+              lang={lang}
+              t={t}
+              onOpen={onOpen}
+              onDelete={onDelete}
+              onTogglePaid={columns.some((col) => col.id === 'paid') ? (id, value) => onCellChange(id, 'paid', value) : null}
+              dueWarningSettings={dueWarningSettings}
+            />
+          ))}
+        </div>
       </div>
     </>
   );
