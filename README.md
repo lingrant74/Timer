@@ -8,7 +8,8 @@ A full-stack timer PWA. Add timers, get push notifications when they finish — 
 Timers/
 ├── backend/
 │   ├── server.js        Express API + background push worker
-│   ├── db.js            SQLite setup
+│   ├── db.js            SQLite setup (local fallback)
+│   ├── store/           SQLite or Supabase data access
 │   ├── .env             Your secrets (create from .env.example)
 │   └── .env.example
 └── frontend/
@@ -55,6 +56,7 @@ Copy the output — you'll need it in the next step.
 cd backend
 cp .env.example .env
 # Edit .env: paste your VAPID keys and set FRONTEND_URL=http://localhost:5173
+# Leave SUPABASE_URL unset to keep using local SQLite.
 
 # Frontend
 cd ../frontend
@@ -124,12 +126,15 @@ Requires iOS 16.4+.
    - `VAPID_PRIVATE_KEY`
    - `VAPID_SUBJECT`
    - `FRONTEND_URL` — your Vercel/Netlify URL, e.g. `https://your-app.vercel.app`
-   - `DATABASE_PATH` — set this to the mounted persistent-disk path, e.g. `/var/data/timers.db`
+   - `SUPABASE_URL` — `https://lvxyfzuzbofjmgowbchh.supabase.co`
+   - `SUPABASE_SERVICE_ROLE_KEY` — the project's service role or secret key
+     (`SUPABASE_SECRET_KEY` is also accepted)
    - `PORT` — Render sets this automatically; you can omit it.
 
-5. To keep records through redeploys, attach a Render persistent disk mounted
-   at `/var/data` and set `DATABASE_PATH=/var/data/timers.db`. Without a
-   persistent disk, Render's temporary filesystem is erased during redeploys.
+5. With Supabase configured, records, timers, and uploaded files persist in
+   Postgres and private Storage buckets, so a Render persistent disk is no
+   longer required. `DATABASE_PATH` is only used for local SQLite fallback
+   when `SUPABASE_URL` is unset.
 
 > **Note:** Render's free tier spins down after inactivity. The background timer checker stops while the server is asleep. Use a paid tier or a keep-alive service (e.g. UptimeRobot) if you need reliable notifications.
 
@@ -148,7 +153,7 @@ Requires iOS 16.4+.
 ```
 Browser                        Backend
   │                               │
-  │── POST /api/subscribe ────────▶  Stores push subscription in SQLite
+  │── POST /api/subscribe ────────▶  Stores push subscription in SQLite or Supabase
   │                               │
   │── POST /api/timers ───────────▶  Stores timer with endTime = now + duration
   │                               │
