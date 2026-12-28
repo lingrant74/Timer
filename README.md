@@ -2,13 +2,82 @@
 
 A full-stack timer PWA. Add timers, get push notifications when they finish — even when the tab is closed.
 
+## Architecture & operations
+
+This section is the hosting and configuration map for developers and AI agents. It contains no secrets.
+
+### Production stack
+
+| Layer | Where it runs | Details |
+| --- | --- | --- |
+| Frontend | Netlify | React PWA in `frontend/` |
+| Backend | Render web service `Timer` | `srv-d90ujqpo3t8c73cipff0`, [https://timer-4wuf.onrender.com](https://timer-4wuf.onrender.com), region `oregon`, free plan. Auto-deploys from `main` with `rootDir: backend`. Build: `npm install`. Start: `node server.js`. |
+| Database & files | Supabase project `timers` | Project ref `lvxyfzuzbofjmgowbchh`, region `us-west-2`, URL [https://lvxyfzuzbofjmgowbchh.supabase.co](https://lvxyfzuzbofjmgowbchh.supabase.co), free tier. |
+
+Production data lives in Supabase, not on the Render filesystem. Render's free web services use an ephemeral filesystem, so a local SQLite file would be wiped on restart, redeploy, or spin-down.
+
+**Postgres tables** (lowercase `snake_case`; RLS enabled on all six tables, with no public policies). The backend talks to them server-side with the service role or secret key:
+
+- `subscriptions`
+- `timers`
+- `record_columns`
+- `records`
+- `images`
+- `record_media`
+
+**Private Storage buckets**
+
+- `record-media` — 15 MB object limit
+- `images` — 7 MB object limit
+
+The frontend keeps the same REST API (`/api/timers`, `/api/records`, `/api/record-columns`, `/api/record-media`, `/api/images`, `/api/subscribe`, and related routes). It never talks to Supabase directly.
+
+### Storage mode
+
+The backend chooses a store at startup:
+
+- **Supabase mode:** `SUPABASE_URL` is set, and either `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SECRET_KEY` is set. Data goes to Postgres; uploaded binaries go to the private Storage buckets.
+- **SQLite mode (local dev):** `SUPABASE_URL` is unset. The backend uses `better-sqlite3` at `DATABASE_PATH`, or `backend/timers.db` if that variable is unset.
+
+If `SUPABASE_URL` is set without a service role or secret key, the backend refuses to start. After this backend is deployed, both `SUPABASE_URL` and a secret key must be set on the Render service; otherwise production would fall back to ephemeral SQLite.
+
+On Supabase startup, any `record_media` row with `available = true` and `data_staging` bytes is uploaded to the `record-media` bucket at `storage_path`, verified, and then `data_staging` is cleared. The same upload also runs lazily on `GET /api/record-media/:id`. Rows with `available = false` (including the missing 3334 PDF) return HTTP 404.
+
+### Backend environment variables
+
+Set these in `backend/.env` for local work, or in the Render dashboard for production. Never commit real values.
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `VAPID_PUBLIC_KEY` | Yes | Web Push public key. Also returned by `GET /api/subscriptions/public-key`. |
+| `VAPID_PRIVATE_KEY` | Yes | Web Push private key. Secret. |
+| `VAPID_SUBJECT` | No | Contact URL for Web Push. Defaults to `mailto:admin@example.com`. |
+| `FRONTEND_URL` | No | CORS origin. Defaults to `*`. |
+| `PORT` | No | HTTP port. Defaults to `3001`. Render sets this automatically. The server listens on `0.0.0.0`. |
+| `SUPABASE_URL` | Production | `https://lvxyfzuzbofjmgowbchh.supabase.co`. When set, the backend uses Supabase. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Production, unless `SUPABASE_SECRET_KEY` is set | Supabase secret from Dashboard → Settings → API Keys. Secret. |
+| `SUPABASE_SECRET_KEY` | Alternative to the service role key | Newer `sb_secret_...` key. Secret. |
+| `DATABASE_PATH` | SQLite mode only | SQLite file path. Defaults to `backend/timers.db`. Ignored in Supabase mode. |
+| `NODE_VERSION` | Render | Optional Render Node runtime pin. Not read by application code. |
+
+Frontend production builds need `VITE_API_URL=https://timer-4wuf.onrender.com`. Local Vite dev can leave it unset and use the `/api` proxy to `http://localhost:3001`.
+
+### Notes for developers and AI agents
+
+- Render's free tier has an ephemeral filesystem. That previously reset SQLite on container restart, which is why production runs on Supabase.
+- Never commit `backend/timers.db`, `backend/timers.db-shm`, `backend/timers.db-wal`, any `.env` file, API keys, VAPID keys, or Supabase secret keys.
+- Always back up live data before pushing breaking backend or schema changes to `main`.
+- Render free services spin down after inactivity, which pauses the background timer and reminder checks until the next request wakes the service.
+
 ## Project Structure
 
 ```
 Timers/
 ├── backend/
 │   ├── server.js        Express API + background push worker
-│   ├── db.js            SQLite setup
+│   ├── db.js            SQLite setup (local fallback)
+│   ├── store/           SQLite or Supabase data access
+│   ├── test/            API tests for SQLite and mocked Supabase
 │   ├── .env             Your secrets (create from .env.example)
 │   └── .env.example
 └── frontend/
@@ -55,6 +124,7 @@ Copy the output — you'll need it in the next step.
 cd backend
 cp .env.example .env
 # Edit .env: paste your VAPID keys and set FRONTEND_URL=http://localhost:5173
+# Leave SUPABASE_URL unset to keep using local SQLite.
 
 # Frontend
 cd ../frontend
@@ -68,6 +138,8 @@ cp .env.example .env
 cd backend  && npm install
 cd ../frontend && npm install
 ```
+
+Backend tests: `cd backend && npm test`.
 
 ### 4. Run the app
 
@@ -114,32 +186,29 @@ Requires iOS 16.4+.
 
 ## Deploying to Production
 
+Production hosting details are in [Architecture & operations](#architecture--operations). The live services already exist; use this section when changing deploy settings.
+
 ### Backend → Render
 
-1. Push the `backend/` folder to a GitHub repo (or a monorepo).
-2. Create a new **Web Service** on [Render](https://render.com).
-3. Set the build command to `npm install` and start command to `node server.js`.
-4. Add environment variables in the Render dashboard:
+The production service is Render web service `Timer` (`srv-d90ujqpo3t8c73cipff0`), root directory `backend`, auto-deploy from `main`.
+
+1. Build command: `npm install`. Start command: `node server.js`.
+2. Set these Render environment variables (never commit the secret values):
    - `VAPID_PUBLIC_KEY`
    - `VAPID_PRIVATE_KEY`
    - `VAPID_SUBJECT`
-   - `FRONTEND_URL` — your Vercel/Netlify URL, e.g. `https://your-app.vercel.app`
-   - `DATABASE_PATH` — set this to the mounted persistent-disk path, e.g. `/var/data/timers.db`
+   - `FRONTEND_URL` — the Netlify frontend origin
+   - `SUPABASE_URL` — `https://lvxyfzuzbofjmgowbchh.supabase.co`
+   - `SUPABASE_SERVICE_ROLE_KEY` — the project's service role or secret key
+     (`SUPABASE_SECRET_KEY` is also accepted)
    - `PORT` — Render sets this automatically; you can omit it.
+3. With those Supabase variables set, timers, records, and uploaded files persist in Postgres and private Storage. A Render persistent disk is not used. `DATABASE_PATH` is only for local SQLite when `SUPABASE_URL` is unset.
 
-5. To keep records through redeploys, attach a Render persistent disk mounted
-   at `/var/data` and set `DATABASE_PATH=/var/data/timers.db`. Without a
-   persistent disk, Render's temporary filesystem is erased during redeploys.
+### Frontend → Netlify
 
-> **Note:** Render's free tier spins down after inactivity. The background timer checker stops while the server is asleep. Use a paid tier or a keep-alive service (e.g. UptimeRobot) if you need reliable notifications.
-
-### Frontend → Vercel or Netlify
-
-1. Push the `frontend/` folder to GitHub.
-2. Import the repo on [Vercel](https://vercel.com) or [Netlify](https://netlify.com).
-3. Set the environment variable:
-   - `VITE_API_URL` = your Render backend URL, e.g. `https://timers-api.onrender.com`
-4. Deploy. Vercel/Netlify will run `npm run build` automatically.
+1. The React PWA in `frontend/` is deployed to Netlify.
+2. Set `VITE_API_URL=https://timer-4wuf.onrender.com`.
+3. Netlify runs `npm run build` automatically.
 
 ---
 
@@ -148,7 +217,7 @@ Requires iOS 16.4+.
 ```
 Browser                        Backend
   │                               │
-  │── POST /api/subscribe ────────▶  Stores push subscription in SQLite
+  │── POST /api/subscribe ────────▶  Stores push subscription in SQLite or Supabase
   │                               │
   │── POST /api/timers ───────────▶  Stores timer with endTime = now + duration
   │                               │
